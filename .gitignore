@@ -1,0 +1,28 @@
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Runtime logs and local state
+*.log
+config.json
+channel_names.json
+thresholds.json
+subscribers.json
+
+# Generated experiment data and images
+data/
+picture/
+*.csv
+*.jpg
+*.jpeg
+*.png
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
