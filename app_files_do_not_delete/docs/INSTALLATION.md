@@ -11,6 +11,7 @@
 - 可选：USB 摄像头
 - 可选：RP2040-Pizero + MG90S 舵机防休眠模块
 - 可选：Tesseract OCR，用于复合规真空度识别
+- 可选：Ngrok Authtoken，用于外网访问 dashboard
 
 程序的双击启动脚本固定使用：
 
@@ -35,25 +36,25 @@ Z:\LAB\software\Tool\烤真空监测
 目录中至少应包含：
 
 ```text
-lab_monitor_master.py
-启动监控_窗口版.bat
-启动监控_后台版.bat
-关闭后台监控.bat
-安装依赖_只需一次.bat
+双击这里启动监控.bat
+app_files_do_not_delete\
+key\
 ```
+
+其中 `key` 文件夹只放现场本地密钥，不上传 GitHub。如果需要 Ngrok 公网访问，请放入：
+
+```text
+key\ngrok Authtoken.txt
+```
+
+启动器会自动读取这个文件。`ngrok.exe` 如果不存在，启动器会尝试自动下载到 `app_files_do_not_delete`。
 
 ## 3. 安装 Python 依赖
 
-最简单的方法是双击：
-
-```text
-安装依赖_只需一次.bat
-```
-
-或者在 PowerShell 中执行：
+最简单的方法是打开启动器后点击“安装/修复依赖”。也可以在 PowerShell 中执行：
 
 ```powershell
-cd /d Z:\LAB\software\Tool\烤真空监测
+cd /d Z:\LAB\software\Tool\烤真空监测\app_files_do_not_delete
 py -3.11 -m pip install -r requirements.txt
 ```
 
@@ -132,24 +133,24 @@ route -p add 192.168.1.0 mask 255.255.255.0 192.168.1.100 metric 1
 
 ## 6. 第一次启动
 
-双击：
+双击根目录里的：
 
 ```text
-启动监控_窗口版.bat
+双击这里启动监控.bat
 ```
 
-正常启动时窗口里会看到类似信息：
-
-```text
-CYMP 103C vacuum bake monitor started
-Dashboard: http://127.0.0.1:5000
-Device: 192.168.1.254:4196, Modbus unit 1
-Data directory: Z:\experiment data\vacuuming\thermal couple
-```
-
-浏览器会自动打开：
+在启动器中点击“启动监控并打开网页”。正常启动后，启动器会显示网页服务在线，并自动打开：
 
 ```text
 http://127.0.0.1:5000
 ```
 
+如果已配置 `key\ngrok Authtoken.txt`，启动器还会显示“公网访问”。它会优先尝试这些名字：
+
+```text
+https://vacuum-monitor.ngrok-free.app
+https://lab-vacuum-monitor.ngrok-free.app
+https://vacuum-baking-monitor.ngrok-free.app
+```
+
+如果当前 Ngrok 账号没有这些固定网址权限，启动器会自动退回到 Ngrok 分配的临时公网网址。

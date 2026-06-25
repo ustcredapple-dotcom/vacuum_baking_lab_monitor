@@ -11,6 +11,12 @@ config.json
 channel_names.json
 thresholds.json
 subscribers.json
+key/
+app_files_do_not_delete/key/
+app_files_do_not_delete/ngrok.exe
+app_files_do_not_delete/ngrok_config_local.yml
+ngrok.exe
+*.zip
 
 # Generated experiment data and images
 data/
@@ -25,4 +31,3 @@ picture/
 .idea/
 .DS_Store
 Thumbs.db
-

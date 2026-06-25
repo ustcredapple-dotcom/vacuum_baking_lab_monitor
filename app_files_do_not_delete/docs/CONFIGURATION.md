@@ -165,7 +165,21 @@ setx LAB_MONITOR_SMTP_PASS "your_gmail_app_password"
 setx LAB_MONITOR_SITE_URL "http://127.0.0.1:5000"
 ```
 
-如果使用 Ngrok，可以把 `SITE_URL` 设为 Ngrok 地址：
+如果通过启动器使用 Ngrok，启动器会自动把当前公网地址写入 `LAB_MONITOR_SITE_URL` 后再启动主程序，因此通常不需要手动设置。
+
+如果已经有固定 Ngrok 域名，可以在本地创建：
+
+```text
+key\ngrok domain.txt
+```
+
+文件里写一行域名或完整 URL，例如：
+
+```text
+https://your-vacuum-monitor.ngrok-free.app
+```
+
+启动器会优先使用这个地址。也可以手动设置环境变量：
 
 ```powershell
 setx LAB_MONITOR_SITE_URL "https://xxxx.ngrok-free.app"
@@ -186,4 +200,3 @@ Web 服务默认端口：
 ```
 
 当前代码中端口在 `app.run(host="0.0.0.0", port=5000, threaded=True)` 处设置。如果端口被占用，可以改为其他端口，同时更新 `SITE_URL` 和启动脚本中的 URL。
-

@@ -12,19 +12,15 @@ ERR_CONNECTION_REFUSED
 
 处理：
 
-1. 使用 `启动监控_窗口版.bat`，不要用后台版。
-2. 查看黑色窗口中的错误。
+1. 使用 `双击这里启动监控.bat` 打开图形启动器。
+2. 查看启动器下方“运行信息”中的日志。
 3. 如果显示缺包，例如 `Missing Flask`，运行：
 
 ```text
-安装依赖_只需一次.bat
+启动器中的“安装/修复依赖”
 ```
 
-4. 如果端口 5000 被占用，先关闭其他监控进程：
-
-```text
-关闭后台监控.bat
-```
+4. 如果端口 5000 被占用，先在启动器中点击“结束监控并关闭网页”。
 
 ## 2. Missing Flask
 
@@ -165,17 +161,52 @@ setx LAB_MONITOR_SERIAL_PORT "COM6"
 
 建议同时订阅一个常用私人邮箱，避免 HKU 邮箱策略拦截。
 
-## 9. 后台版启动后不知道怎么关
+## 9. 公网访问没有网址
 
-双击：
+先看启动器里的“公网访问”状态。
+
+常见原因：
+
+- `key\ngrok Authtoken.txt` 不存在或内容不对。
+- 主控电脑不能访问外网。
+- 固定名字没有在当前 Ngrok 账号中开通。
+- Ngrok 本地进程启动失败。
+
+处理：
+
+1. 确认根目录存在：
 
 ```text
-关闭后台监控.bat
+key\ngrok Authtoken.txt
 ```
+
+2. 重新点击“启动监控并打开网页”。
+3. 如果固定名字不可用，启动器会自动使用临时网址。
+4. 如果仍失败，查看：
+
+```text
+app_files_do_not_delete\launcher_ngrok.log
+```
+
+如果想使用自己的固定网址，在本地创建：
+
+```text
+key\ngrok domain.txt
+```
+
+并在里面写一行完整 URL，例如：
+
+```text
+https://your-vacuum-monitor.ngrok-free.app
+```
+
+## 10. 后台版启动后不知道怎么关
+
+在启动器里点击“结束监控并关闭网页”。
 
 如果仍未关闭，可在任务管理器中结束 `pythonw.exe`。但如果电脑上还有其他 Python 后台程序，优先使用提供的关闭脚本，它只寻找 `lab_monitor_master.py`。
 
-## 10. Excel 打开 CSV 后时间显示不完整
+## 11. Excel 打开 CSV 后时间显示不完整
 
 CSV 中写入的是完整时间：
 
@@ -188,4 +219,3 @@ Excel 可能自动把显示格式缩短。可以在 Excel 中把时间列格式�
 ```text
 yyyy-mm-dd hh:mm:ss
 ```
-

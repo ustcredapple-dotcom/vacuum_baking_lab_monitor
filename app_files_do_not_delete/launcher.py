@@ -10,24 +10,32 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tkinter as tk
+import zipfile
 from tkinter import messagebox, ttk
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import urlopen, urlretrieve
 
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(APP_DIR)
 MONITOR_SCRIPT = os.path.join(APP_DIR, "lab_monitor_master.py")
 PYTHON_LAUNCHER = "py"
 PYTHON_VERSION = "-3.11"
 DASHBOARD_URL = "http://127.0.0.1:5000"
 API_URL = f"{DASHBOARD_URL}/api/data"
+NGROK_API_URL = "http://127.0.0.1:4040/api/tunnels"
 LOG_FILE = os.path.join(APP_DIR, "launcher_monitor.log")
+NGROK_LOG_FILE = os.path.join(APP_DIR, "launcher_ngrok.log")
+NGROK_CONFIG_FILE = os.path.join(APP_DIR, "ngrok_config_local.yml")
+NGROK_DOWNLOAD_URL = "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip"
+NGROK_EXE = os.path.join(APP_DIR, "ngrok.exe")
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -49,6 +57,101 @@ def read_api() -> dict | None:
             return json.loads(response.read().decode("utf-8"))
     except (OSError, URLError, json.JSONDecodeError):
         return None
+
+
+def read_ngrok_api() -> dict | None:
+    try:
+        with urlopen(NGROK_API_URL, timeout=1.2) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, json.JSONDecodeError):
+        return None
+
+
+def get_ngrok_public_url() -> str | None:
+    data = read_ngrok_api()
+    if not data:
+        return None
+    tunnels = data.get("tunnels") or []
+    https_urls = [t.get("public_url") for t in tunnels if str(t.get("public_url", "")).startswith("https://")]
+    http_urls = [t.get("public_url") for t in tunnels if str(t.get("public_url", "")).startswith("http://")]
+    return next((url for url in https_urls + http_urls if url), None)
+
+
+def find_ngrok_exe() -> str | None:
+    candidates = [
+        NGROK_EXE,
+        os.path.join(ROOT_DIR, "ngrok.exe"),
+        shutil.which("ngrok") or "",
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+def read_first_existing_text(paths: list[str]) -> str:
+    for path in paths:
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8-sig") as file:
+                text = file.read().strip()
+            if text:
+                return text
+        except OSError:
+            continue
+    return ""
+
+
+def read_ngrok_token() -> str:
+    token = os.getenv("NGROK_AUTHTOKEN", "").strip()
+    if token:
+        return token
+    return read_first_existing_text(
+        [
+            os.path.join(ROOT_DIR, "key", "ngrok Authtoken.txt"),
+            os.path.join(ROOT_DIR, "key", "ngrok_authtoken.txt"),
+            os.path.join(ROOT_DIR, "key", "ngrok_token.txt"),
+            os.path.join(APP_DIR, "key", "ngrok Authtoken.txt"),
+            os.path.join(APP_DIR, "key", "ngrok_authtoken.txt"),
+            os.path.join(APP_DIR, "key", "ngrok_token.txt"),
+        ]
+    )
+
+
+def preferred_ngrok_urls() -> list[str]:
+    configured = os.getenv("LAB_MONITOR_NGROK_URL", "").strip()
+    if not configured:
+        configured = read_first_existing_text(
+            [
+                os.path.join(ROOT_DIR, "key", "ngrok domain.txt"),
+                os.path.join(ROOT_DIR, "key", "ngrok_domain.txt"),
+                os.path.join(ROOT_DIR, "key", "ngrok url.txt"),
+                os.path.join(ROOT_DIR, "key", "ngrok_url.txt"),
+            ]
+        )
+
+    urls: list[str] = []
+    if configured:
+        urls.append(configured)
+    urls.extend(
+        [
+            "https://vacuum-monitor.ngrok-free.app",
+            "https://lab-vacuum-monitor.ngrok-free.app",
+            "https://vacuum-baking-monitor.ngrok-free.app",
+        ]
+    )
+
+    normalized: list[str] = []
+    for url in urls:
+        url = url.strip()
+        if not url:
+            continue
+        if not url.startswith(("http://", "https://")):
+            url = f"https://{url}"
+        if url not in normalized:
+            normalized.append(url)
+    return normalized
 
 
 def check_python_dependencies() -> tuple[bool, str]:
@@ -98,6 +201,28 @@ def install_python_dependencies() -> tuple[bool, str]:
     return result.returncode == 0, result.stdout
 
 
+def download_ngrok() -> tuple[bool, str]:
+    try:
+        zip_path = os.path.join(tempfile.gettempdir(), "ngrok-v3-stable-windows-amd64.zip")
+        urlretrieve(NGROK_DOWNLOAD_URL, zip_path)
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extract("ngrok.exe", APP_DIR)
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
+        return True, "ngrok.exe 已下载到程序目录"
+    except Exception as exc:
+        return False, f"ngrok 下载失败：{exc}"
+
+
+def write_ngrok_config(token: str) -> None:
+    with open(NGROK_CONFIG_FILE, "w", encoding="utf-8") as file:
+        file.write('version: "3"\n')
+        file.write("agent:\n")
+        file.write(f"  authtoken: {token}\n")
+
+
 class StatusRow:
     def __init__(self, parent: ttk.Frame, row: int, title: str) -> None:
         self.title_label = ttk.Label(parent, text=title, width=14)
@@ -127,13 +252,18 @@ class MonitorLauncher(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("CYMP 103C 真空烘烤监控启动器")
-        self.geometry("760x560")
-        self.minsize(700, 500)
+        self.geometry("820x610")
+        self.minsize(760, 540)
 
         self.monitor_process: subprocess.Popen | None = None
         self.monitor_log_handle = None
+        self.ngrok_process: subprocess.Popen | None = None
+        self.ngrok_log_handle = None
         self.browser_process: subprocess.Popen | None = None
+        self.public_url: str | None = get_ngrok_public_url()
+        self.ngrok_message = "尚未启动"
         self.starting = False
+        self.ngrok_starting = False
 
         self._build_ui()
         self.after(300, self.refresh_status)
@@ -145,7 +275,7 @@ class MonitorLauncher(tk.Tk):
 
         title = ttk.Label(root, text="CYMP 103C 真空烘烤监控启动器", font=("Microsoft YaHei UI", 18, "bold"))
         title.pack(anchor="w")
-        subtitle = ttk.Label(root, text="启动监控、打开网页、结束服务，并查看各设备连接状态。")
+        subtitle = ttk.Label(root, text="启动监控、打开网页、结束服务，并查看温度模块、相机、舵机、邮件和公网访问状态。")
         subtitle.pack(anchor="w", pady=(4, 14))
 
         button_bar = ttk.Frame(root)
@@ -154,10 +284,16 @@ class MonitorLauncher(tk.Tk):
         self.start_button = ttk.Button(button_bar, text="启动监控并打开网页", command=self.start_monitor)
         self.start_button.pack(side="left", padx=(0, 8))
 
-        self.open_button = ttk.Button(button_bar, text="打开网页", command=self.open_dashboard)
+        self.open_button = ttk.Button(button_bar, text="打开本地网页", command=self.open_dashboard)
         self.open_button.pack(side="left", padx=(0, 8))
 
-        self.stop_button = ttk.Button(button_bar, text="结束监控并关闭网页窗口", command=self.stop_monitor)
+        self.ngrok_button = ttk.Button(button_bar, text="启动 Ngrok", command=self.start_ngrok)
+        self.ngrok_button.pack(side="left", padx=(0, 8))
+
+        self.open_public_button = ttk.Button(button_bar, text="打开公网网页", command=self.open_public_dashboard)
+        self.open_public_button.pack(side="left", padx=(0, 8))
+
+        self.stop_button = ttk.Button(button_bar, text="结束监控并关闭网页", command=self.stop_monitor)
         self.stop_button.pack(side="left", padx=(0, 8))
 
         self.install_button = ttk.Button(button_bar, text="安装/修复依赖", command=self.install_dependencies)
@@ -168,11 +304,12 @@ class MonitorLauncher(tk.Tk):
 
         self.rows = {
             "web": StatusRow(status_box, 0, "网页服务"),
-            "temp": StatusRow(status_box, 1, "温度采集模块"),
-            "camera": StatusRow(status_box, 2, "相机 / OCR"),
-            "serial": StatusRow(status_box, 3, "舵机串口"),
-            "email": StatusRow(status_box, 4, "邮件报警"),
-            "pressure": StatusRow(status_box, 5, "复合规真空度"),
+            "public": StatusRow(status_box, 1, "公网访问"),
+            "temp": StatusRow(status_box, 2, "温度采集模块"),
+            "camera": StatusRow(status_box, 3, "相机 / OCR"),
+            "serial": StatusRow(status_box, 4, "舵机串口"),
+            "email": StatusRow(status_box, 5, "邮件报警"),
+            "pressure": StatusRow(status_box, 6, "复合规真空度"),
         }
 
         info_box = ttk.LabelFrame(root, text="运行信息", padding=12)
@@ -200,10 +337,6 @@ class MonitorLauncher(tk.Tk):
     def start_monitor(self) -> None:
         if self.starting:
             return
-        if read_api() is not None:
-            self.append_log("监控服务已经在运行，正在打开网页。")
-            self.open_dashboard()
-            return
         self.starting = True
         self.start_button.configure(state="disabled")
         threading.Thread(target=self._start_monitor_worker, daemon=True).start()
@@ -219,14 +352,27 @@ class MonitorLauncher(tk.Tk):
                     self.after(0, messagebox.showerror, "依赖安装失败", "请查看运行信息中的 pip 输出。")
                     return
 
+            public_url = self.ensure_ngrok_running()
+
+            if read_api() is not None:
+                self.after(0, self.append_log, "监控服务已经在运行，正在打开网页。")
+                self.after(0, self.open_dashboard)
+                return
+
             self.monitor_log_handle = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
             self.monitor_log_handle.write("\n\n===== launcher start %s =====\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+
+            env = os.environ.copy()
+            if public_url:
+                env["LAB_MONITOR_SITE_URL"] = public_url
+
             self.monitor_process = subprocess.Popen(
                 [PYTHON_LAUNCHER, PYTHON_VERSION, MONITOR_SCRIPT],
                 cwd=APP_DIR,
                 stdout=self.monitor_log_handle,
                 stderr=subprocess.STDOUT,
                 creationflags=CREATE_NO_WINDOW,
+                env=env,
             )
             self.after(0, self.append_log, "监控服务已启动，等待网页服务就绪。")
 
@@ -236,16 +382,137 @@ class MonitorLauncher(tk.Tk):
                     self.after(0, self.append_log, "监控进程已退出，请查看日志。")
                     return
                 if read_api() is not None:
-                    self.after(0, self.append_log, "网页服务已就绪，正在打开 dashboard。")
+                    if public_url:
+                        self.after(0, self.append_log, f"公网网址：{public_url}")
+                    self.after(0, self.append_log, "网页服务已就绪，正在打开本地 dashboard。")
                     self.after(0, self.open_dashboard)
                     return
                 time.sleep(0.5)
-            self.after(0, self.append_log, "网页服务启动较慢，请稍等后点击“打开网页”或查看日志。")
+            self.after(0, self.append_log, "网页服务启动较慢，请稍等后点“打开本地网页”或查看日志。")
         finally:
             self.starting = False
             self.after(0, self.start_button.configure, {"state": "normal"})
 
+    def start_ngrok(self) -> None:
+        if self.ngrok_starting:
+            return
+        self.ngrok_starting = True
+        self.ngrok_button.configure(state="disabled")
+        threading.Thread(target=self._start_ngrok_worker, daemon=True).start()
+
+    def _start_ngrok_worker(self) -> None:
+        try:
+            public_url = self.ensure_ngrok_running()
+            if public_url:
+                self.after(0, self.append_log, f"Ngrok 已启动：{public_url}")
+                if read_api() is None:
+                    self.after(0, self.append_log, "提示：本地网页服务还没启动，公网网址会在启动监控后正常显示页面。")
+            else:
+                self.after(0, self.append_log, "Ngrok 未能启动，请查看公网访问状态和 launcher_ngrok.log。")
+        finally:
+            self.ngrok_starting = False
+            self.after(0, self.ngrok_button.configure, {"state": "normal"})
+
+    def ensure_ngrok_running(self) -> str | None:
+        existing = get_ngrok_public_url()
+        if existing:
+            self.public_url = existing
+            self.ngrok_message = f"在线：{existing}"
+            return existing
+
+        token = read_ngrok_token()
+        if not token:
+            self.ngrok_message = "未找到 key\\ngrok Authtoken.txt"
+            self.after(0, self.append_log, "未找到 ngrok authtoken，将只启动本地网页。")
+            return None
+
+        ngrok_exe = find_ngrok_exe()
+        if not ngrok_exe:
+            self.after(0, self.append_log, "未找到 ngrok.exe，正在自动下载。")
+            ok, message = download_ngrok()
+            self.after(0, self.append_log, message)
+            if not ok:
+                self.ngrok_message = message
+                return None
+            ngrok_exe = find_ngrok_exe()
+            if not ngrok_exe:
+                self.ngrok_message = "ngrok.exe 下载后仍未找到"
+                return None
+
+        preferred = preferred_ngrok_urls()
+        for public_url in preferred:
+            result = self._try_start_ngrok(ngrok_exe, token, public_url)
+            if result:
+                self.public_url = result
+                self.ngrok_message = f"在线：{result}"
+                if result != public_url:
+                    self.after(0, self.append_log, f"固定网址 {public_url} 不可用，已使用：{result}")
+                return result
+            self.stop_ngrok()
+
+        result = self._try_start_ngrok(ngrok_exe, token, None)
+        if result:
+            self.public_url = result
+            self.ngrok_message = f"在线：{result}"
+            self.after(0, self.append_log, "固定名字不可用，已使用 ngrok 分配的临时公网网址。")
+            return result
+
+        self.ngrok_message = "启动失败，请查看 launcher_ngrok.log"
+        return None
+
+    def _try_start_ngrok(self, ngrok_exe: str, token: str, public_url: str | None) -> str | None:
+        write_ngrok_config(token)
+        args = [
+            ngrok_exe,
+            "http",
+            "5000",
+            "--config",
+            NGROK_CONFIG_FILE,
+            "--log",
+            "stdout",
+            "--log-format",
+            "json",
+        ]
+        if public_url:
+            args.extend(["--url", public_url])
+
+        self.ngrok_log_handle = open(NGROK_LOG_FILE, "a", encoding="utf-8", buffering=1)
+        self.ngrok_log_handle.write("\n\n===== ngrok start %s =====\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+        self.ngrok_log_handle.write("requested_url=%s\n" % (public_url or "random"))
+
+        try:
+            self.ngrok_process = subprocess.Popen(
+                args,
+                cwd=APP_DIR,
+                stdout=self.ngrok_log_handle,
+                stderr=subprocess.STDOUT,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except Exception as exc:
+            self.ngrok_message = f"启动失败：{exc}"
+            return None
+
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            found = get_ngrok_public_url()
+            if found:
+                return found
+            if self.ngrok_process.poll() is not None:
+                return None
+            time.sleep(0.5)
+        return None
+
     def open_dashboard(self) -> None:
+        self.open_url(DASHBOARD_URL)
+
+    def open_public_dashboard(self) -> None:
+        url = self.public_url or get_ngrok_public_url()
+        if not url:
+            messagebox.showwarning("公网网址未就绪", "请先点击“启动监控并打开网页”，等待公网访问状态变为在线。")
+            return
+        self.open_url(url)
+
+    def open_url(self, url: str) -> None:
         edge_path = find_edge()
         if edge_path:
             try:
@@ -256,20 +523,24 @@ class MonitorLauncher(tk.Tk):
                         [
                             edge_path,
                             f"--user-data-dir={profile_dir}",
-                            f"--app={DASHBOARD_URL}",
+                            f"--app={url}",
                             "--new-window",
                         ],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         creationflags=CREATE_NO_WINDOW,
                     )
+                else:
+                    import webbrowser
+
+                    webbrowser.open(url)
                 return
             except Exception as exc:
                 self.append_log(f"无法用 Edge app 模式打开网页，将使用默认浏览器：{exc}")
 
         import webbrowser
 
-        webbrowser.open(DASHBOARD_URL)
+        webbrowser.open(url)
 
     def close_dashboard(self) -> None:
         if self.browser_process is not None and self.browser_process.poll() is None:
@@ -297,7 +568,33 @@ class MonitorLauncher(tk.Tk):
                     pass
         self.monitor_process = None
         self._stop_existing_monitor_processes()
+        self.stop_ngrok()
         self.append_log("已发送结束监控指令。")
+
+    def stop_ngrok(self) -> None:
+        if self.ngrok_process is not None and self.ngrok_process.poll() is None:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(self.ngrok_process.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=CREATE_NO_WINDOW,
+                    timeout=10,
+                )
+            except Exception:
+                try:
+                    self.ngrok_process.terminate()
+                except Exception:
+                    pass
+        self.ngrok_process = None
+        self.public_url = None
+        self.ngrok_message = "已停止"
+        if self.ngrok_log_handle is not None:
+            try:
+                self.ngrok_log_handle.close()
+            except Exception:
+                pass
+            self.ngrok_log_handle = None
 
     def _stop_existing_monitor_processes(self) -> None:
         if os.name != "nt":
@@ -365,6 +662,16 @@ class MonitorLauncher(tk.Tk):
             else:
                 self.rows["pressure"].set("ok", f"{pressure:.3e} Pa")
 
+        ngrok_url = get_ngrok_public_url()
+        if ngrok_url:
+            self.public_url = ngrok_url
+            self.ngrok_message = f"在线：{ngrok_url}"
+            self.rows["public"].set("ok", self.ngrok_message)
+        elif read_ngrok_token():
+            self.rows["public"].set("warn", self.ngrok_message)
+        else:
+            self.rows["public"].set("unknown", "未配置：key\\ngrok Authtoken.txt")
+
         self.refresh_log_tail()
         self.after(1000, self.refresh_status)
 
@@ -389,6 +696,11 @@ class MonitorLauncher(tk.Tk):
         if self.monitor_log_handle is not None:
             try:
                 self.monitor_log_handle.close()
+            except Exception:
+                pass
+        if self.ngrok_log_handle is not None:
+            try:
+                self.ngrok_log_handle.close()
             except Exception:
                 pass
         self.destroy()
